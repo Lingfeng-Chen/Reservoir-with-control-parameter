@@ -1,0 +1,85 @@
+clear; clc;
+set(groot,'defaulttextinterpreter','latex');
+fSize = [36 24];
+
+%% Parameters
+delT = 0.001;                       % Simulation Time-Step
+t_waste = 20;                       % Time to settle reservoir transient
+t_train = 200;                      % Post-transient time for training
+n_w = t_waste/delT;                 % Number of transient samples
+n_t = t_train/delT;                 % Number of training samples
+n = n_w + n_t;                      % Total number of samples per transform
+t_ind = (1:n_t) + n_w;              % Index of training samples
+
+%% Lorenz time series
+disp('Simulating Attractor');
+
+fpA = @(rho) [ sqrt(8/3*(rho-1)); sqrt(8/3*(rho-1));rho-1];
+fpB = @(rho) [-sqrt(8/3*(rho-1));-sqrt(8/3*(rho-1));rho-1];
+% Lorenz initial conditions near eac hfixed point
+xsh = [0.05 0.05 0.05]';
+
+H = Lorenz(zeros(3,1), delT, [10 23 8/3]);
+
+% First set of simulations: 2 examples at each fixed point
+H.parms = [10 23 8/3]; H.x = fpA(23)+4.0*xsh; Xa = H.propagate(n);
+
+max_i = 201;
+spectral_array = zeros(1,max_i);
+for i = 1:max_i
+    rng(i);
+
+    %% Initialize reservoir constant parameters
+    N = 300;                                    % Number of reservoir states
+    gam = 100;                                  % Reservoir responsiveness
+    sig = 0.008;                                % Attractor influence
+    p = 0.1;                                    % Reservoir initial densitys
+    % Equilibrium point
+    x0 = zeros(size(Xa,1),1);
+    
+    %% Initial reservoir random parameters
+    A = (rand(N) - .5)*2 .* (rand(N) <= p); 
+    A = sparse(A / max(real(eig(A))) * 0.01);   % Stabilize base matrix
+    % Input matrices
+    B = 2*(rand(N,3)-.5)*sig;
+    % Fixed point
+    r0 = (rand(N,1)*.2+.8).* sign(rand(N,1)-0.5); % Distribution of offset
+    %r0 = zeros(N,1);
+
+    %% Create reservoir object
+    % Load example variables A, B, C, and r0 that worked when tested
+    %load fig_bifurcate_period_double_params.mat;
+    R2 = NIReservoirID2(A,B,r0,x0,delT,gam);
+    %R2.d = zeros(N,1);
+    %R2.d = ones(N,1)*0.1;
+
+    R2.d = rand_vecN(N,(i-1)*10)';
+    
+    % Drive reservoir
+    disp('Simulating Reservoir');
+    RTa = R2.train(Xa);
+    RTa = RTa(:,t_ind);
+    
+    disp('Training Wa');
+    Wa = lsqminnorm(RTa', Xa(:,t_ind,1)')';       % Use least squares norm
+    %disp(['Training error: ' num2str(norm(Wa*RTa - Xa(:,t_ind,1)))]);
+    
+    lambda = eigs(A+B*Wa);          % 固有値
+    %disp(lambda)
+    rho_ApBW = max(abs(real(lambda)));   % スペクトル半径
+    % Map reservoir prediction to output prediction
+    % XC = Wa*RCont;
+    spectral_array(i)= rho_ApBW;
+end
+
+figure(1);
+T = 0:10:(max_i-1)*10;
+plot(T,spectral_array,'-*')
+xlabel('$\left|\left| d \right|\right|_2$', 'Interpreter', 'latex')
+ylabel('$\rho (A+BW)$', 'Interpreter', 'latex')
+
+function d = rand_vecN(N,a)
+    d = randn(1,N);
+    d = (d / norm(d))*a;
+    %disp(d);
+end
